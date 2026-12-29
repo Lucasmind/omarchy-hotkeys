@@ -598,6 +598,8 @@ class DaemonState:
         self.searcher = searcher
         self.keymap_path = Path(keymap_path)
         self.store = store
+        # One reload at a time; a second request while one runs gets 409.
+        self.reload_lock = threading.Lock()
 
     def reload(self) -> dict:
         package_root = Path(__file__).resolve().parent.parent
@@ -611,7 +613,9 @@ class DaemonState:
             capture_output=True, text=True, timeout=120, env=env)
         if completed.returncode != 0:
             detail = (completed.stderr or completed.stdout).strip()
-            raise RuntimeError(f"collector failed: {detail}")
+            # The detail goes to the service log (journalctl), never to the HTTP client.
+            print(f"collector failed: {detail}", file=sys.stderr, flush=True)
+            raise RuntimeError("collector failed")
         keymap = json.loads(self.keymap_path.read_text(encoding="utf-8"))
         self.searcher.reload(keymap)
         if self.store is not None:
@@ -619,8 +623,26 @@ class DaemonState:
         return {"ok": True, "entries": len(keymap.get("entries", []))}
 
 
+# Origins the Omarchy shell (QML) might send; a web browser never sends these.
+# Browsers send http(s)://..., an extension scheme, or "null".
+_LOCAL_ORIGIN_PREFIXES = ("file://", "qrc:")
+
+
 class _Handler(BaseHTTPRequestHandler):
     server_version = "rob-hotkeys/1"
+
+    def _allowed(self) -> bool:
+        """Only local, non-browser clients: no web Origin, and Host is this loopback port.
+
+        Blocks web pages (cross-origin reads, and DNS rebinding, where the Host
+        header names the attacker's domain) from using the daemon.
+        """
+        origin = self.headers.get("Origin")
+        if origin is not None and not origin.startswith(_LOCAL_ORIGIN_PREFIXES):
+            return False
+        port = self.server.server_address[1]
+        host = (self.headers.get("Host") or "").strip().lower()
+        return host in (f"127.0.0.1:{port}", f"localhost:{port}")
 
     def log_message(self, fmt, *args):
         pass
@@ -629,7 +651,6 @@ class _Handler(BaseHTTPRequestHandler):
         body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
-        self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         try:
@@ -653,6 +674,9 @@ class _Handler(BaseHTTPRequestHandler):
         return split.path, query, apps, deadline
 
     def do_GET(self):
+        if not self._allowed():
+            self._send({"error": "forbidden"}, 403)
+            return
         path, query, apps, deadline = self._params()
         state = self.server.daemon_state
         try:
@@ -695,14 +719,24 @@ class _Handler(BaseHTTPRequestHandler):
             self._send({"error": str(error)}, 500)
 
     def do_POST(self):
+        if not self._allowed():
+            self._send({"error": "forbidden"}, 403)
+            return
         path, _query, _apps, _deadline = self._params()
         if path != "/reload":
             self._send({"error": "not found"}, 404)
             return
+        state = self.server.daemon_state
+        if not state.reload_lock.acquire(blocking=False):
+            self._send({"error": "reload already running"}, 409)
+            return
         try:
-            self._send(self.server.daemon_state.reload())
+            self._send(state.reload())
         except Exception as error:
-            self._send({"error": str(error)}, 500)
+            print(f"reload failed: {error}", file=sys.stderr, flush=True)
+            self._send({"error": "reload failed"}, 500)
+        finally:
+            state.reload_lock.release()
 
 
 def make_server(state: DaemonState, port: int = 18111) -> ThreadingHTTPServer:

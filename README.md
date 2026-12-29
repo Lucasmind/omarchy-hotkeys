@@ -63,7 +63,7 @@ The installer does this:
 - Backs up each Hyprland file before it edits it, as `name.bak.<time>`.
 - Reloads Hyprland and restarts the shell.
 
-The installer is the one used on the build machine, with one change: its `--extensa` option set up that machine's model server and has been removed. The steps above were worked out from the script and the files it left on that machine. They have not been tested on a fresh Omarchy install.
+The installer is the one used on the build machine, with one change: its `--extensa` option set up that machine's model server and has been removed (see "How this differs from the video"). The steps above were worked out from the script and the files it left on that machine. They have not been tested on a fresh Omarchy install.
 
 ### Let your coding agent install it
 
@@ -125,6 +125,17 @@ One check mattered most. Claude had written the Chrome and Claude Code lists fro
 By the last token count, late in the build, Qwen had written about as many output tokens as Claude (about 233,000 against 227,000).
 
 The prompts used, word for word, are in [`prompts/`](prompts/README.md). The specs and design notes are in the repo root.
+
+## How this differs from the video
+
+These changes were made after the episode was recorded, for this public copy:
+
+- **The daemon no longer answers web pages.** In the video it sent `Access-Control-Allow-Origin: *`, so any website open in your browser could have read its answers. That header is gone. The daemon now refuses any request that carries a web `Origin` header, or whose `Host` is not `127.0.0.1:<port>` or `localhost:<port>` (this also blocks DNS-rebinding tricks). The shell plugin, `curl` and the tests send neither, so they work as before. `SPEC-phase2.md` still describes the old header, as it was written.
+- **`/reload` is guarded.** It gets the same checks, runs one at a time (a second request while one runs gets `409`), and on failure returns a plain `reload failed` instead of the collector's error text. The full error goes to the service log (`journalctl --user -u rob-hotkeys`).
+- **The installer's `--extensa` option is gone.** It set up the build machine's own model server.
+- **The token-counting script is not included.** It read the build machine's own session logs.
+
+The two daemon changes are covered by unit tests. They have not yet been tried against the live Omarchy shell.
 
 ## Rough edges
 

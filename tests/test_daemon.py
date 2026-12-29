@@ -1,5 +1,8 @@
 """Tests for hotkeys.daemon (SPEC-phase2.md). No network except 127.0.0.1."""
 
+import contextlib
+import http.client
+import io
 import json
 import socket
 import sys
@@ -654,8 +657,100 @@ class TestDaemonHttp(unittest.TestCase):
         with urllib.request.urlopen(self.base + "/health", timeout=5) as response:
             self.assertEqual(response.headers["Content-Type"],
                              "application/json")
-            self.assertEqual(response.headers["Access-Control-Allow-Origin"],
-                             "*")
+            # No CORS header: web pages must not read the daemon's answers.
+            self.assertIsNone(response.headers["Access-Control-Allow-Origin"])
+
+    # --- Hardening: web origins, Host header, /reload --------------------------------
+
+    def request(self, method, path, headers=None):
+        """Raw request with exact headers; returns (status, json body)."""
+        port = self.server.server_address[1]
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        try:
+            conn.putrequest(method, path, skip_host=True)
+            for name, value in (headers or {}).items():
+                conn.putheader(name, value)
+            conn.putheader("Content-Length", "0")
+            conn.endheaders()
+            response = conn.getresponse()
+            return response.status, json.loads(response.read() or b"null")
+        finally:
+            conn.close()
+
+    def host(self):
+        return f"127.0.0.1:{self.server.server_address[1]}"
+
+    def test_plain_local_get_allowed(self):
+        # What the shell plugin (QML XMLHttpRequest) and curl send: Host, no Origin.
+        status, body = self.request("GET", "/health", {"Host": self.host()})
+        self.assertEqual(status, 200)
+        self.assertTrue(body["ok"])
+        port = self.server.server_address[1]
+        status, _ = self.request("GET", "/health", {"Host": f"localhost:{port}"})
+        self.assertEqual(status, 200)
+
+    def test_web_origin_rejected(self):
+        for origin in ("https://example.com", "http://127.0.0.1:8000", "null",
+                       "chrome-extension://abc"):
+            status, body = self.request("GET", "/search?q=volume",
+                                        {"Host": self.host(), "Origin": origin})
+            self.assertEqual(status, 403, origin)
+            self.assertEqual(body, {"error": "forbidden"})
+
+    def test_local_shell_origin_allowed(self):
+        status, _ = self.request("GET", "/health",
+                                 {"Host": self.host(), "Origin": "file://"})
+        self.assertEqual(status, 200)
+
+    def test_foreign_host_rejected(self):
+        # DNS rebinding: a browser sends the attacker's host name.
+        port = self.server.server_address[1]
+        for host in ("evil.example:%d" % port, "127.0.0.1:1", "", None):
+            headers = {} if host is None else {"Host": host}
+            status, _ = self.request("GET", "/health", headers)
+            self.assertEqual(status, 403, host)
+
+    def test_reload_rejects_web_origin_without_reloading(self):
+        calls = []
+        original = self.state.reload
+        self.state.reload = lambda: calls.append(1) or {"ok": True}
+        try:
+            status, _ = self.request("POST", "/reload",
+                                     {"Host": self.host(), "Origin": "https://example.com"})
+            self.assertEqual(status, 403)
+            status, _ = self.request("POST", "/reload", {"Host": "evil.example"})
+            self.assertEqual(status, 403)
+            self.assertEqual(calls, [])
+            status, body = self.request("POST", "/reload", {"Host": self.host()})
+            self.assertEqual((status, body), (200, {"ok": True}))
+            self.assertEqual(calls, [1])
+        finally:
+            self.state.reload = original
+
+    def test_reload_busy_returns_409(self):
+        self.assertTrue(self.state.reload_lock.acquire(blocking=False))
+        try:
+            status, body = self.request("POST", "/reload", {"Host": self.host()})
+        finally:
+            self.state.reload_lock.release()
+        self.assertEqual(status, 409)
+        self.assertEqual(body, {"error": "reload already running"})
+
+    def test_reload_error_is_generic(self):
+        def boom():
+            raise RuntimeError("collector failed: /secret/path traceback")
+        original = self.state.reload
+        self.state.reload = boom
+        try:
+            with contextlib.redirect_stderr(io.StringIO()):
+                status, body = self.request("POST", "/reload", {"Host": self.host()})
+        finally:
+            self.state.reload = original
+        self.assertEqual(status, 500)
+        self.assertEqual(body, {"error": "reload failed"})
+        # The lock is released after a failure.
+        self.assertTrue(self.state.reload_lock.acquire(blocking=False))
+        self.state.reload_lock.release()
 
 
 class TestUsageEndpoint(unittest.TestCase):
