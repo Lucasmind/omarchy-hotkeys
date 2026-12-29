@@ -43,7 +43,7 @@ Only that one server was tested. Other servers that speak the same API should wo
 Clone the repo, then run the installer. It needs no sudo and is safe to run again.
 
 ```
-git clone <this repo> ~/Projects/omarchy-hotkeys
+git clone https://github.com/Lucasmind/omarchy-hotkeys ~/Projects/omarchy-hotkeys
 cd ~/Projects/omarchy-hotkeys
 ./install/install.sh
 ```
