@@ -1,0 +1,188 @@
+# Hotkeys helper for Omarchy
+
+A small keyboard helper for Omarchy, the Arch Linux and Hyprland desktop.
+
+- **Hold Super** and a see-through cheat sheet appears. It shows the Omarchy keys and the keys of the apps open on this workspace.
+- **Double-tap Super** and a search box opens. Ask in plain English, like "move window to workspace 3". You get the right hotkey, or the menu item when there is no hotkey.
+- **Clashing keys show in red**, with what they clash with.
+- **Add Shift while holding Super** and the sheet narrows to the Super+Shift keys, drawn larger.
+
+A local AI model answers the search. Nothing leaves your machine.
+
+It was built in episode two of Vibe Lab (youtube.com/@VibeLabbing). Claude Code planned and checked the work. A local model, Qwen, wrote much of the code.
+
+> Screenshot: not included yet. The plan is one picture of the cheat sheet and one of the search box.
+
+## What you need
+
+- **Omarchy with Lua Hyprland config and shell plugins.** The tool edits `~/.config/hypr/hyprland.lua` and `~/.config/hypr/bindings.lua`, and installs a plugin for the Omarchy shell. It was built on the Omarchy release current in December 2026. Older releases with `.conf` files will not work.
+- **Python 3.10 or newer.** No extra packages.
+- **A local model server (optional, but it is what makes the search smart).** Without one, the search still works with plain word matching.
+
+### The model server
+
+The search daemon expects an OpenAI-compatible server:
+
+- Address: `http://127.0.0.1:18101`
+- Request: streaming `POST /v1/chat/completions`
+- It sends `"model": "local"`, `"max_tokens": 24`, `"temperature": 0` and `"reasoning_effort": "off"`.
+- The model only has to answer with line numbers, like `48, 58, 42`.
+
+The whole keymap is sent as a fixed system prompt, a few thousand tokens long. Each question adds only a few words. A server that caches the prompt prefix makes this fast: on the build machine, answers came back in about 0.15 to 0.4 seconds.
+
+On the build machine this was **Qwen4-35B-A3B**, served by a local engine on port 18101 with the model name `local`. The address, port and model name are specific to that machine. To change them:
+
+- **Address or port:** add `--extensa http://HOST:PORT` to the `ExecStart` line in `install/rob-hotkeys.service`. (The flag is named after the build machine's engine.)
+- **Model name:** change `model: str = "local"` in `QwenClient` in `hotkeys/daemon.py`.
+- **Service name:** `install/rob-hotkeys.service` waits for `extensa-subagent.service`, the model server's service on the build machine. Put your own server's service name there, or remove it.
+
+Only that one server was tested. Other servers that speak the same API should work, but some may reject `reasoning_effort: "off"`. If yours does, remove that line from `hotkeys/daemon.py`.
+
+## Install
+
+Clone the repo, then run the installer. It needs no sudo and is safe to run again.
+
+```
+git clone <this repo> ~/Projects/omarchy-hotkeys
+cd ~/Projects/omarchy-hotkeys
+./install/install.sh
+```
+
+The weekly check service expects the repo at `~/Projects/omarchy-hotkeys`. If you clone it somewhere else, change the path in `install/rob-hotkeys-curated.service` first.
+
+The installer does this:
+
+- Copies the committed code (`git archive HEAD`) to `~/.local/share/rob-hotkeys`. The service runs this copy, so commit your own edits before installing.
+- Builds the keymap in `~/.cache/rob-hotkeys/`.
+- Copies the plugin to `~/.config/omarchy/plugins/rob.hotkeys` and puts its icon on the right of the bar.
+- Installs the search daemon as a systemd user service and starts it. Also installs a weekly timer (and its service) that checks the hand-written app lists.
+- In `~/.config/hypr`:
+  - Copies in `hotkeys-bindrecord.lua`, and adds one line to `hyprland.lua` that loads it before Omarchy's defaults. It remembers what each key bind does, so Enter in the search can run a shortcut.
+  - Appends the Super-hold binds to `bindings.lua`.
+  - Copies in `hotkeys-usage.lua`, and adds one line to `bindings.lua` that loads it.
+- Backs up each Hyprland file before it edits it, as `name.bak.<time>`.
+- Reloads Hyprland and restarts the shell.
+
+The installer is the one used on the build machine, with one change: its `--extensa` option set up that machine's model server and has been removed. The steps above were worked out from the script and the files it left on that machine. They have not been tested on a fresh Omarchy install.
+
+### Let your coding agent install it
+
+You can paste this to Claude Code, or another coding agent, from inside the cloned folder:
+
+```
+Install the Omarchy hotkeys helper in this folder for me. Follow AGENTS.md step by step.
+Check the requirements first and ask me about my local model server instead of assuming.
+Show me everything it will change and wait for my yes before you change anything.
+After installing, check it works, and tell me how to undo it.
+```
+
+`AGENTS.md` holds the full instructions: the checks, the questions to ask you, the install, a test, and how to undo it.
+
+## Using it
+
+**Hold Super.** After a moment a full-screen cheat sheet appears. It shows the Omarchy keys and the keys of the apps on this workspace. On an empty workspace it shows how to launch your most used apps. Let go of Super to hide it.
+
+**Add Shift while you hold Super.** The sheet narrows to the Super+Shift keys, drawn larger.
+
+**Red means a clash.** Another binding takes that key first, or two bindings share it. The line says which.
+
+**Double-tap Super, or click the keyboard icon in the bar.** The search box opens under the bar, ready to type. A tap counts when Super goes up within 0.3 seconds; two taps must land within 0.4 seconds.
+
+**Type a question.** Word matches show at once. The model's ranking replaces them a moment later. You do not have to finish typing; the list narrows as you go.
+
+**Pick a line with the arrow keys and press Enter.**
+
+- An Omarchy menu item opens, as if you had picked it from the menu (Super+Space).
+- An Omarchy shortcut runs.
+- An app shortcut (Chrome, tmux and so on) cannot run from the box. The box just closes.
+
+**Esc closes the search.**
+
+**"Most used" and "×N".** The tool counts the shortcuts you use and lists your favourites first.
+
+### What it knows about
+
+- Omarchy and Hyprland bindings, read live with `hyprctl binds -j`.
+- Omarchy menu entries, from Omarchy's menu file.
+- Herdr and tmux, from Omarchy's `--print` menus.
+- Ghostty, from `ghostty +list-keybinds`.
+- Chrome and Claude Code, from hand-written lists in `apps/`. A weekly check sends a notification when the app's version moves on or 90 days pass.
+
+### About the usage counter
+
+`hotkeys-usage.lua` runs inside Hyprland and sees key presses. It only writes a key combination that is already a known shortcut (the list in `~/.cache/rob-hotkeys/combos.txt`). Ordinary typing is never written. Each line in `~/.local/state/rob-hotkeys/usage.log` is a time, a window class and a key combination. If you do not want it, leave out the two `hotkeys-usage.lua` lines; note that the double tap and Shift detection also live in that file.
+
+## How it was built
+
+It was built in one day, 26 December 2026, by Claude Code (Opus) working with a local Qwen model as a sub-agent. The work had three parts:
+
+1. **Claude planned.** It asked what the tool should do, wrote `DESIGN.md`, and wrote a short spec for each piece (`SPEC-*.md`).
+2. **The local model built.** Qwen, running in its own terminal on the same machine, wrote the well-bounded parts from those specs: the keymap collector, the search daemon, usage counting, search quality, the freshness check, the JavaScript tests and the first README. The bigger parts took it 6 to 12 minutes each.
+3. **Claude checked.** It reviewed Qwen's work, tested it live, and fixed what was wrong. It also built the parts that are hard to specify: the shell plugin, the Hyprland Lua, and the installer.
+
+One check mattered most. Claude had written the Chrome and Claude Code lists from memory. When asked "are you sure about the rest?", it checked them against the official pages and removed several wrong keys.
+
+By the last token count, late in the build, Qwen had written about as many output tokens as Claude (about 233,000 against 227,000).
+
+The prompts used, word for word, are in [`prompts/`](prompts/README.md). The specs and design notes are in the repo root.
+
+## Rough edges
+
+- **The hold delay is 0.7 s, not 1 s.** The last change set the cheat sheet delay to 1 s in `Overlay.qml`, but `BarWidget.qml` still passes `700` when no setting is given. To get 1 s, change `|| 700` to `|| 1000` in `BarWidget.qml`.
+- **On/Off menu pairs.** The search lists both "Screensaver On" and "Screensaver Off", but both run the same toggle. Enter on "On" while it is already on turns it off.
+- **App shortcuts cannot run from the search.** Only Omarchy menu items and Omarchy shortcuts run with Enter.
+- **The keymap does not refresh itself.** If you change a binding, rebuild it (see below).
+- **Search is slow while the model is busy.** The model serves one request at a time. If another job is using it, the box keeps the word matches and asks again with a longer wait.
+- **Only left Super** works for the hold and the double tap.
+- **Apps without a list show no keys.** Only the sources above are covered.
+- **Omarchy updates may break Enter on shortcuts.** It works by wrapping Omarchy's bind function. Errors go to a log and never break Hyprland.
+- **Names.** The plugin id is `rob.hotkeys` and files are named `rob-hotkeys`. Rename them if you like; the name appears in the plugin, the installer, the Lua files and the units.
+
+## Troubleshooting
+
+| Symptom | Check |
+|---|---|
+| Search says the model is busy | Another job is using the model. Word matches stay; the box asks again with a 20 s wait. |
+| Search says the model is offline | Your model server is not answering at the address above. Word matching still works. |
+| Nothing happens on double-tap | Tap quicker. Check the binds are there: `grep "rob.hotkeys" ~/.config/hypr/bindings.lua`. Check the error log below. |
+| "Runtime error in lua" | Hyprland hides the message. The real error is in `~/.local/state/rob-hotkeys/lua-errors.log`. |
+| Shortcuts missing or stale | `cd ~/.local/share/rob-hotkeys && python3 -m hotkeys.collect`, then `curl -X POST 127.0.0.1:18111/reload`. |
+| Search says the daemon is not running | `systemctl --user status rob-hotkeys` and `journalctl --user -u rob-hotkeys`. |
+| Want a usage report | `cd ~/.local/share/rob-hotkeys && python3 -m hotkeys.usage` |
+
+### Files
+
+- Keymap: `~/.cache/rob-hotkeys/keymap.json`
+- Known shortcuts (what the counter may record): `~/.cache/rob-hotkeys/combos.txt`
+- Usage log: `~/.local/state/rob-hotkeys/usage.log`
+- Lua error log: `~/.local/state/rob-hotkeys/lua-errors.log`
+
+## Adapting it
+
+- **Add an app.** Write a JSON file in `apps/`. The format is in `apps/README.md`. Rebuild the keymap.
+- **Change the look.** `fontScale` (default 1.6) and `holdDelayMs` are plugin settings, read in `BarWidget.qml`.
+- **Change the ports.** The daemon listens on 127.0.0.1:18111. The port is in `install/rob-hotkeys.service` (`--port`) and in `plugin/rob.hotkeys/Api.js`.
+- **Use a different model.** Any model that can pick line numbers from a list should do. Smaller models will be faster and less exact.
+
+## Layout
+
+- `hotkeys/`: the Python side. `collect.py` builds the keymap, `daemon.py` serves search, `usage.py` counts use.
+- `plugin/rob.hotkeys/`: the Omarchy shell plugin (QML): bar icon, search panel, overlay.
+- `install/`: the installer, Hyprland Lua files and systemd user units.
+- `apps/`: hand-written keymaps.
+- `tools/check_curated.py`: the weekly freshness check.
+- `tests/`: unit tests, with sample outputs from a real machine in `tests/fixtures/`.
+- `DESIGN.md`, `SPEC-*.md`: the design and the specs written for the local model.
+- `prompts/`: the prompts that built it.
+
+## Tests
+
+```
+python3 -m unittest discover -s tests
+```
+
+The tests need no network and no model. `tests/test_js.py` runs the JavaScript tests with Node if it is installed. With Node 22 it fails because `node --test` does not take a folder there; run `node --test tests/js/api.test.mjs` instead.
+
+## Licence
+
+MIT. See `LICENSE`.

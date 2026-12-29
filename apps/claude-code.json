@@ -1,0 +1,116 @@
+{
+  "app": "claude-code",
+  "name": "Claude Code",
+  "match": {
+    "process": [
+      "claude"
+    ]
+  },
+  "bindings": [
+    {
+      "combo": "Ctrl+C",
+      "action": "Stop Claude, or clear the prompt (twice: exit)"
+    },
+    {
+      "combo": "Escape",
+      "action": "Interrupt Claude mid-turn, or close a dialog"
+    },
+    {
+      "combo": "Esc > Esc",
+      "action": "Clear the prompt, or open the rewind menu when empty"
+    },
+    {
+      "combo": "Ctrl+D",
+      "action": "Exit Claude Code (press twice)"
+    },
+    {
+      "combo": "Shift+Tab",
+      "action": "Switch permission mode"
+    },
+    {
+      "combo": "Alt+P",
+      "action": "Switch model"
+    },
+    {
+      "combo": "Alt+T",
+      "action": "Turn extended thinking on or off"
+    },
+    {
+      "combo": "Alt+O",
+      "action": "Turn fast mode on or off"
+    },
+    {
+      "combo": "Shift+Up",
+      "action": "Raise effort level"
+    },
+    {
+      "combo": "Shift+Down",
+      "action": "Lower effort level"
+    },
+    {
+      "combo": "Ctrl+R",
+      "action": "Search prompt history"
+    },
+    {
+      "combo": "Ctrl+S",
+      "action": "Stash the prompt (restore when empty)"
+    },
+    {
+      "combo": "Ctrl+G",
+      "action": "Edit the prompt in your text editor"
+    },
+    {
+      "combo": "Ctrl+O",
+      "action": "Show or hide the transcript"
+    },
+    {
+      "combo": "Ctrl+T",
+      "action": "Show or hide the task list"
+    },
+    {
+      "combo": "Ctrl+B",
+      "action": "Move running commands and agents to the background"
+    },
+    {
+      "combo": "Ctrl+X > Ctrl+K",
+      "action": "Stop all background subagents"
+    },
+    {
+      "combo": "Ctrl+V",
+      "action": "Paste an image"
+    },
+    {
+      "combo": "Ctrl+J",
+      "action": "New line in the prompt"
+    },
+    {
+      "combo": "Shift+Return",
+      "action": "New line in the prompt"
+    },
+    {
+      "combo": "Ctrl+Return",
+      "action": "Send queued messages now"
+    },
+    {
+      "combo": "Ctrl+L",
+      "action": "Redraw the screen"
+    },
+    {
+      "combo": "Ctrl+_",
+      "action": "Undo the last edit"
+    },
+    {
+      "combo": "Ctrl+Z",
+      "action": "Suspend Claude Code (fg to resume)"
+    }
+  ],
+  "freshness": {
+    "checked": "2026-12-26",
+    "version_cmd": [
+      "claude",
+      "--version"
+    ],
+    "checked_version": "2.1.349",
+    "docs": "https://code.claude.com/docs/en/interactive-mode"
+  }
+}

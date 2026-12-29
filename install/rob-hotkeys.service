@@ -1,0 +1,14 @@
+[Unit]
+Description=Hotkeys helper daemon (keymap + Qwen4 search) for the rob.hotkeys shell plugin
+After=graphical-session.target extensa-subagent.service
+Wants=extensa-subagent.service
+
+[Service]
+Type=simple
+WorkingDirectory=%h/.local/share/rob-hotkeys
+ExecStart=/usr/bin/python3 -m hotkeys.daemon --port 18111
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

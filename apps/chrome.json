@@ -1,0 +1,234 @@
+{
+  "app": "chrome",
+  "name": "Chrome",
+  "match": {
+    "class": [
+      "^google-chrome$",
+      "^chrome-.*"
+    ]
+  },
+  "bindings": [
+    {
+      "combo": "Ctrl+T",
+      "action": "New tab"
+    },
+    {
+      "combo": "Ctrl+N",
+      "action": "New window"
+    },
+    {
+      "combo": "Ctrl+Shift+N",
+      "action": "New incognito window"
+    },
+    {
+      "combo": "Ctrl+W",
+      "action": "Close tab"
+    },
+    {
+      "combo": "Ctrl+Shift+W",
+      "action": "Close window"
+    },
+    {
+      "combo": "Ctrl+Shift+T",
+      "action": "Reopen closed tab"
+    },
+    {
+      "combo": "Ctrl+Tab",
+      "action": "Next tab"
+    },
+    {
+      "combo": "Ctrl+Page_Down",
+      "action": "Next tab"
+    },
+    {
+      "combo": "Ctrl+Shift+Tab",
+      "action": "Previous tab"
+    },
+    {
+      "combo": "Ctrl+Page_Up",
+      "action": "Previous tab"
+    },
+    {
+      "combo": "Ctrl+1",
+      "action": "Go to tab 1"
+    },
+    {
+      "combo": "Ctrl+2",
+      "action": "Go to tab 2"
+    },
+    {
+      "combo": "Ctrl+3",
+      "action": "Go to tab 3"
+    },
+    {
+      "combo": "Ctrl+4",
+      "action": "Go to tab 4"
+    },
+    {
+      "combo": "Ctrl+5",
+      "action": "Go to tab 5"
+    },
+    {
+      "combo": "Ctrl+6",
+      "action": "Go to tab 6"
+    },
+    {
+      "combo": "Ctrl+7",
+      "action": "Go to tab 7"
+    },
+    {
+      "combo": "Ctrl+8",
+      "action": "Go to tab 8"
+    },
+    {
+      "combo": "Ctrl+9",
+      "action": "Go to last tab"
+    },
+    {
+      "combo": "Ctrl+Shift+Page_Up",
+      "action": "Move tab left"
+    },
+    {
+      "combo": "Ctrl+Shift+Page_Down",
+      "action": "Move tab right"
+    },
+    {
+      "combo": "Alt+Left",
+      "action": "Back"
+    },
+    {
+      "combo": "Alt+Right",
+      "action": "Forward"
+    },
+    {
+      "combo": "Alt+Home",
+      "action": "Home page"
+    },
+    {
+      "combo": "F11",
+      "action": "Full screen"
+    },
+    {
+      "combo": "Ctrl+L",
+      "action": "Focus the address bar"
+    },
+    {
+      "combo": "Ctrl+K",
+      "action": "Search from anywhere"
+    },
+    {
+      "combo": "Ctrl+F",
+      "action": "Find on page"
+    },
+    {
+      "combo": "Ctrl+G",
+      "action": "Next find match"
+    },
+    {
+      "combo": "Ctrl+Shift+G",
+      "action": "Previous find match"
+    },
+    {
+      "combo": "Ctrl+R",
+      "action": "Reload page"
+    },
+    {
+      "combo": "F5",
+      "action": "Reload page"
+    },
+    {
+      "combo": "Ctrl+Shift+R",
+      "action": "Hard reload (skip cache)"
+    },
+    {
+      "combo": "Ctrl+D",
+      "action": "Bookmark this page"
+    },
+    {
+      "combo": "Ctrl+Shift+D",
+      "action": "Bookmark all open tabs"
+    },
+    {
+      "combo": "Ctrl+Shift+B",
+      "action": "Show or hide the bookmarks bar"
+    },
+    {
+      "combo": "Ctrl+Shift+O",
+      "action": "Bookmark manager"
+    },
+    {
+      "combo": "Ctrl+H",
+      "action": "History"
+    },
+    {
+      "combo": "Ctrl+J",
+      "action": "Downloads"
+    },
+    {
+      "combo": "Shift+Escape",
+      "action": "Chrome task manager"
+    },
+    {
+      "combo": "Ctrl+Shift+Delete",
+      "action": "Clear browsing data"
+    },
+    {
+      "combo": "Ctrl+Shift+J",
+      "action": "Developer tools"
+    },
+    {
+      "combo": "F12",
+      "action": "Developer tools"
+    },
+    {
+      "combo": "Ctrl+U",
+      "action": "View page source"
+    },
+    {
+      "combo": "Ctrl+P",
+      "action": "Print page"
+    },
+    {
+      "combo": "Ctrl+S",
+      "action": "Save page"
+    },
+    {
+      "combo": "Ctrl+O",
+      "action": "Open a file"
+    },
+    {
+      "combo": "Ctrl+Plus",
+      "action": "Zoom in"
+    },
+    {
+      "combo": "Ctrl+Minus",
+      "action": "Zoom out"
+    },
+    {
+      "combo": "Ctrl+0",
+      "action": "Reset zoom"
+    },
+    {
+      "combo": "Ctrl+Shift+M",
+      "action": "Switch profile or guest"
+    },
+    {
+      "combo": "Alt+Shift+N",
+      "action": "Split view"
+    },
+    {
+      "combo": "Alt+F",
+      "action": "Chrome menu"
+    }
+  ],
+  "freshness": {
+    "checked": "2026-12-26",
+    "version_cmd": [
+      "pacman",
+      "-Q",
+      "google-chrome"
+    ],
+    "checked_version": "159.0.8154.107",
+    "docs": "https://support.google.com/chrome/answer/157179"
+  }
+}

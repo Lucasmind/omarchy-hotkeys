@@ -1,0 +1,15 @@
+{
+  "tooltip": "Hotkeys: ask in plain words (hold Super for the cheat sheet)",
+  "placeholder": "What do you want to do?",
+  "source.qwen": "Qwen",
+  "source.words": "word match",
+  "note.busy": "Qwen was busy with a coding task: word matches only",
+  "note.offline": "model offline",
+  "note.nomatch": "no model match",
+  "daemon.down": "Hotkeys daemon is not running",
+  "empty": "Type to search",
+  "nothing": "Nothing found",
+  "overlay.filter": "Super + Shift",
+  "clash": "Clash: %1",
+  "note.waiting": "Qwen is busy with a coding task, still asking…"
+}
