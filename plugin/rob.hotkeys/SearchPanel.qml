@@ -5,7 +5,7 @@ import qs.Ui
 import "Api.js" as Api
 
 // The plain-words hotkey search under the bar icon. Every keystroke shows word matches at once (/words, no model);
-// a short pause sends the unfinished question to Qwen (/search), whose ranking replaces them about 0.3 s later.
+// a short pause sends the unfinished question to the model (/search), whose ranking replaces them about 0.3 s later.
 // Only the latest text counts: an older request is aborted, and an answer for older text is dropped.
 Panel {
   id: root
@@ -34,7 +34,7 @@ Panel {
 
   function open() {
     loadKeymap()
-    Api.get("/context", function(ctx) {
+    Api.get("/context?wake=1", function(ctx) {
       if (!ctx) return
       root.contextApps = ctx.apps.map(function(a) { return a.app }).filter(function(a) { return a !== "omarchy" })
     }, 1500)
@@ -92,7 +92,7 @@ Panel {
     root.source = "pending"
     root.wordsReq = Api.get("/words" + Api.query({ q: text, apps: apps }), function(r) {
       root.daemonDown = r === null
-      // Keep a Qwen answer for this same text if it already arrived.
+      // Keep a model answer for this same text if it already arrived.
       if (r && filter.text === text && root.source !== "qwen") root.show(r.ids, "words", "")
     }, 1000)
     debounce.restart()
@@ -107,7 +107,7 @@ Panel {
     }
   }
 
-  // Ask Qwen. The first try waits 0.6 s. If Qwen is busy (a coding subagent is using it), show the word matches and ask
+  // Ask the model. The first try waits 0.6 s. If it is busy or still loading, show the word matches and ask
   // again with a long wait: the question queues behind the subagent's current step and the answer replaces the list.
   function ask(text, attempt) {
     var params = { q: text, apps: root.contextApps.join(",") }

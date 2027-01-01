@@ -23,22 +23,17 @@ Run these and report what you find. Stop and tell the person if any of them fail
 
 ## 2. Ask about the local model, and read what will change
 
-The search uses a local model server. Ask the person whether they run one, and where. Do not assume.
+The search works without a model, with plain word matching. With one it also understands loose questions. Ask the
+person whether they run a local model, and which. Do not assume.
 
-- The daemon expects an OpenAI-compatible server at `http://127.0.0.1:18101`. It sends streaming
-  `POST /v1/chat/completions` requests with `"model": "local"`, `"max_tokens": 24`, `"temperature": 0` and
-  `"reasoning_effort": "off"`.
-- If their server is on another address or port, change `ExecStart` in `install/rob-hotkeys.service` to
-  add `--extensa http://HOST:PORT` (the flag name comes from the original build).
-- If their server needs a different model name, change `model: str = "local"` in `QwenClient` in
-  `hotkeys/daemon.py`.
-- Check the server answers before going on, for example with a short `curl` to `/v1/chat/completions`.
-  Only servers that use the same request shape have been tested; say so if theirs is different.
-- If they have no model server, the tool still installs and works with plain word matching. The search
-  shows "model offline".
-- `install/rob-hotkeys.service` lists `extensa-subagent.service` under `After=` and `Wants=`. That was the
-  model server's service on the build machine. Ask whether their server runs as a systemd user service;
-  if so, put its name there, and if not, remove those two names.
+- The daemon looks for one by itself when the search opens: a running Omarchy local model, Ollama (11434), LM Studio
+  (1234), then an OpenAI-compatible server on 8080, 8000 or 18101. It only tries this machine and skips Ollama's cloud
+  models. Nothing needs editing in the repo.
+- To fix the address, model or key, write `HOTKEYS_MODEL_URL`, `HOTKEYS_MODEL` and `HOTKEYS_MODEL_KEY` lines to
+  `~/.config/rob-hotkeys/model.env` and restart the service. Do this if they have several servers, or if their Ollama
+  models are all under 5 GB (those are only used when named). With an address set, the model is loaded at login.
+- Small models do worse than word matching. See "Which model" in `README.md` before suggesting one.
+- Never point it at a server on another machine without telling the person that their questions and shortcuts go there.
 - `install/rob-hotkeys-curated.service` runs `%h/Projects/omarchy-hotkeys/tools/check_curated.py`. If
   this clone is somewhere else, change that path.
 - Port `18111` on 127.0.0.1 must be free for the daemon (`ss -ltn | grep 18111` shows nothing). It is
@@ -77,7 +72,7 @@ output of `hyprctl configerrors` (the script runs it).
 - `curl -s 127.0.0.1:18111/health` answers.
 - `curl -s '127.0.0.1:18111/search?q=move+window+to+workspace+3'` returns results. Look at the `source`
   field: `qwen` means the model ranked them; `words` means it fell back to word matching, and `note` says
-  why (`model busy`, `model offline` or `no model match`).
+  why (`model busy`, `model offline` or `no model match`). `/health` shows which model was found.
 - `grep -c "rob.hotkeys: hold Super" ~/.config/hypr/bindings.lua` prints 1.
 - Ask the person to try: hold Super for about a second (cheat sheet), add Shift (fewer, larger keys),
   double-tap Super (search box), type a question, press Esc.
@@ -100,4 +95,4 @@ systemctl --user daemon-reload
 - `rm ~/.config/hypr/hotkeys-bindrecord.lua ~/.config/hypr/hotkeys-usage.lua` and `hyprctl reload`.
 - Remove the `rob.hotkeys` entry from the bar (in `~/.config/omarchy/shell.json`, under the bar's right
   section), then `rm -rf ~/.config/omarchy/plugins/rob.hotkeys` and `omarchy restart shell`.
-- `rm -rf ~/.local/share/rob-hotkeys ~/.cache/rob-hotkeys ~/.local/state/rob-hotkeys`
+- `rm -rf ~/.local/share/rob-hotkeys ~/.cache/rob-hotkeys ~/.local/state/rob-hotkeys ~/.config/rob-hotkeys`

@@ -22,6 +22,7 @@ if str(ROOT) not in sys.path:
 
 from hotkeys.collect import build_keymap  # noqa: E402
 from hotkeys.daemon import (  # noqa: E402
+    QUESTION_TAIL,
     SYSTEM_PROMPT_HEAD,
     DaemonState,
     QwenClient,
@@ -470,7 +471,7 @@ class TestSearcher(unittest.TestCase):
         searcher = self.make_searcher(fake, deadline=5)
         searcher.search("prefix", apps=["herdr"])
         question = fake.requests[-1]["messages"][1]["content"]
-        self.assertEqual(question, "(Open apps: Herdr) prefix")
+        self.assertEqual(question, "(Open apps: Herdr) prefix" + QUESTION_TAIL)
 
     def test_warm_and_reload(self):
         fake = FakeExtensa(answer="1").start()
