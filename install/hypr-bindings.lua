@@ -7,7 +7,8 @@ function rob_hotkeys_call(name)
   local f = io.open(os.getenv("HOME") .. "/.local/state/rob-hotkeys/lua-errors.log", "a")
   if f then f:write(os.date("%F %T "), name, ": ", tostring(err), "\n"); f:close() end
 end
--- Non-consuming, so every other Super shortcut keeps working. rob_hotkeys.* lives in hotkeys-usage.lua (loaded below).
+-- Non-consuming, so every other Super shortcut keeps working.
 o.bind_hold("Super_L", "Hotkeys cheat sheet (hold Super)", function() rob_hotkeys_call("super_press") end,
   "Hotkeys cheat sheet: hide", function() rob_hotkeys_call("super_release") end, { non_consuming = true })
--- Shift (while Super is held) is handled in hotkeys-usage.lua.
+-- Shift, double tap, hiding the sheet and the usage counter.
+pcall(dofile, os.getenv("HOME") .. "/.config/hypr/hotkeys-usage.lua")

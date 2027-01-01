@@ -15,6 +15,7 @@ Panel {
 
   property var anchorItem: null
   property var hostWidget: null
+  property var prefs: null
 
   Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
 
@@ -120,6 +121,7 @@ Panel {
         root.ask(text, 1)
         return
       }
+      if (root.prefs && root.prefs.model === "off") { root.show(r.ids, "words", ""); return }
       root.show(r.ids, "words", r.note === "model busy" ? strings.t("note.busy")
                                 : r.note === "model offline" ? strings.t("note.offline") : strings.t("note.nomatch"))
     }, attempt > 0 ? 25000 : 4000)

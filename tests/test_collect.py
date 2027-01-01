@@ -695,6 +695,29 @@ class TestCombosText(unittest.TestCase):
         self.assertEqual(combos_text({"entries": []}), "")
 
 
+class TestLayout(unittest.TestCase):
+    def test_keys_are_named_by_the_layout(self):
+        from hotkeys.collect import layout_text
+        text = """
+            <AD06>               = 29;
+            <AE12>               = 21;
+            <SPCE>               = 65;
+            key <AD06>               {\t[               z,               Z,       leftarrow ] };
+            key <AE12>               {
+                type= "FOUR_LEVEL",
+                symbols[1]= [      dead_acute,      dead_grave ]
+            };
+            key <SPCE>               {\t[           space ] };"""
+        self.assertEqual(layout_text(text), "13\tDEAD_ACUTE\n21\tZ\n")
+        self.assertEqual(layout_text(""), "")
+
+    def test_no_xkbcli_is_fine(self):
+        from hotkeys.collect import xkb_keymap
+        def missing(*args, **kwargs):
+            raise FileNotFoundError
+        self.assertEqual(xkb_keymap(run=missing), "")
+
+
 if __name__ == "__main__":
     unittest.main()
 

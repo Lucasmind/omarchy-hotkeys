@@ -210,6 +210,15 @@ class UsageStore:
                 self._add(*record)
             self._offset += len(data)
 
+    def clear(self) -> None:
+        """Forget everything counted so far."""
+        with self._lock:
+            try:
+                os.truncate(self._path, 0)
+            except FileNotFoundError:
+                pass
+            self._reset()
+
     def counts(self) -> dict:
         with self._lock:
             return dict(self._counts)

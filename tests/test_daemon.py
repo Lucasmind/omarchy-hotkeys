@@ -10,6 +10,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -23,6 +24,7 @@ if str(ROOT) not in sys.path:
 from hotkeys.collect import build_keymap  # noqa: E402
 from hotkeys.daemon import (  # noqa: E402
     QUESTION_TAIL,
+    current_context,
     SYSTEM_PROMPT_HEAD,
     DaemonState,
     QwenClient,
@@ -813,6 +815,35 @@ class TestUsageEndpoint(unittest.TestCase):
         body = get_json(self.base + "/words?q=terminal")
         self.assertEqual(body["query"], "terminal")
         self.assertIn(1, body["ids"])
+
+    def test_reset_forgets_the_counts(self):
+        with open(self.log_path, "a", encoding="utf-8") as handle:
+            handle.write("100\tx\tSUPER + T\n")
+        request = urllib.request.Request(self.base + "/usage/reset", method="POST")
+        with urllib.request.urlopen(request, timeout=5) as resp:
+            self.assertEqual(resp.status, 200)
+        self.assertEqual(self.log_path.read_text(), "")
+        self.assertEqual(get_json(self.base + "/usage")["total"], 0)
+
+    def test_model_says_what_is_used(self):
+        body = get_json(self.base + "/model")
+        self.assertEqual(body, {"using": None, "off": False, "locked": False})
+
+
+class TestContextFlags(unittest.TestCase):
+    def flags(self, *clients):
+        answers = {"activeworkspace": {"id": 1}, "clients": list(clients)}
+        with mock.patch("hotkeys.daemon._hyprctl_json", lambda args: answers[args[1]]), \
+             mock.patch("hotkeys.daemon.process_descendants", lambda pid: []):
+            ctx = current_context({"apps": {}, "entries": []})
+        return ctx["fullscreen"], ctx["game"]
+
+    def test_full_screen_and_games(self):
+        here, away = {"workspace": {"id": 1}}, {"workspace": {"id": 2}}
+        self.assertEqual(self.flags({**here, "fullscreen": 1}), (False, False))  # maximized
+        self.assertEqual(self.flags({**here, "fullscreen": 2}), (True, False))
+        self.assertEqual(self.flags({**away, "fullscreen": 2}), (False, False))
+        self.assertEqual(self.flags({**here, "class": "steam_app_42", "fullscreen": 0}), (False, True))
 
 
 if __name__ == "__main__":

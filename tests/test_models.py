@@ -40,7 +40,7 @@ class FakeServer:
 
             def do_GET(self):
                 outer.auth.append(self.headers.get("Authorization"))
-                found = (gets or {}).get(self.path)
+                found = (gets if gets is not None else {}).get(self.path)
                 self.reply(200 if found is not None else 404, json.dumps(found))
 
             def do_POST(self):
@@ -283,6 +283,62 @@ class TestAutoClient(unittest.TestCase):
             with self.assertRaises(ConnectionError):
                 client.ask("s", "q", 2)
         self.assertEqual(len(looks), 2)
+
+
+class ChoiceTest(Base):
+    def test_list_models_marks_small_ones(self):
+        ollama = self.serve(ollama_gets([{"name": "a:1", "size": 3 * GB}, {"name": "b:1", "size": 7 * GB},
+                                         {"name": "c:cloud", "size": 9 * GB}]))
+        other = self.serve({"/v1/models": {"data": [{"id": "x"}, {"id": "text-embed"}]}})
+        self.only(ollama=ollama.url, others=[other.url])
+        with mock.patch.object(models, "_omarchy_running", lambda: []):
+            found = models.list_models()
+        self.assertEqual([(m["model"], m.get("small")) for m in found],
+                         [("a:1", True), ("b:1", False), ("x", None)])
+
+    def test_omarchy_model_picked_by_address_gets_its_key(self):
+        fake = self.serve({})  # refuses without the key
+        running = Server("Omarchy local model", fake.url, "m", key="k")
+        with mock.patch.object(models, "_omarchy_running", lambda: [running]):
+            self.assertEqual(find_server(fake.url, "m"), running)
+            self.assertIsNone(find_server(fake.url, "other"))
+
+    def test_waits_for_a_server_that_is_still_starting(self):
+        ready = time.monotonic() + 2.5  # longer than the first, quick look
+
+        class Slow(dict):
+            def get(self, path, default=None):
+                time.sleep(max(0.0, ready - time.monotonic()))
+                return super().get(path, default)
+        fake = self.serve(Slow({"/v1/models": {"data": [{"id": "m"}]}}))
+        self.only(others=[NOWHERE, fake.url])
+        self.assertEqual(find_server().model, "m")
+        ready = time.monotonic() + 2.5
+        with mock.patch.object(models, "_omarchy_running", lambda: []):
+            self.assertEqual([m["model"] for m in models.list_models()], ["m"])
+
+    def test_a_new_choice_is_used_at_once(self):
+        picked = ["a"]
+        client = AutoClient(lambda s: SimpleNamespace(ask=lambda *a, **k: s.model, cancel=lambda: None),
+                            find=lambda: None if picked[0] == "off" else Server("fake", "http://x", picked[0]),
+                            choice=lambda: picked[0])
+        self.assertEqual(client.ask("s", "q", 2), "a")
+        picked[0] = "b"
+        self.assertEqual(client.ask("s", "q", 2), "b")
+        picked[0] = "off"
+        with self.assertRaises(ConnectionError):
+            client.ask("s", "q", 2)
+        self.assertIsNone(client.server)
+
+    def test_choice_from_the_settings_file(self):
+        from hotkeys.daemon import chosen_model
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "settings.json"
+            self.assertIsNone(chosen_model(path))
+            for text, want in (('{"model": "off"}', ("off",)), ('{"model": ""}', None), ("[]", None), ("{", None),
+                               ('{"model": {"url": "http://x", "name": "m"}}', ("http://x", "m"))):
+                path.write_text(text)
+                self.assertEqual(chosen_model(path), want, text)
 
 
 if __name__ == "__main__":
