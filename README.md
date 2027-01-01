@@ -21,22 +21,45 @@ It was built in episode two of Vibe Lab (youtube.com/@VibeLabbing). Claude Code 
 
 ### The model server
 
-The search daemon expects an OpenAI-compatible server:
+You do not have to set anything up here. When you open the search, the tool looks for a model on your machine, in this order:
 
-- Address: `http://127.0.0.1:18101`
-- Request: streaming `POST /v1/chat/completions`
-- It sends `"model": "local"`, `"max_tokens": 24`, `"temperature": 0` and `"reasoning_effort": "off"`.
-- The model only has to answer with line numbers, like `48, 58, 42`.
+1. A running **Omarchy local model** (`omarchy models start`)
+2. **Ollama**, on port 11434
+3. **LM Studio**, on port 1234
+4. Any other OpenAI-compatible server on port 8080 (llama.cpp), 8000 (vLLM) or 18101 (the build machine's own)
 
-The whole keymap is sent as a fixed system prompt, a few thousand tokens long. Each question adds only a few words. A server that caches the prompt prefix makes this fast: on the build machine, answers came back in about 0.15 to 0.4 seconds.
+If it finds none, you get plain word matching, and it looks again later. It only looks on your own machine, and it never picks one of Ollama's cloud models. `curl -s 127.0.0.1:18111/health` shows what it found.
 
-On the build machine this was **Qwen4-35B-A3B**, served by a local engine on port 18101 with the model name `local`. The address, port and model name are specific to that machine. To change them:
+The model loads when you open the search, not when you hold Super. The first question after that can take a while.
 
-- **Address or port:** add `--extensa http://HOST:PORT` to the `ExecStart` line in `install/rob-hotkeys.service`. (The flag is named after the build machine's engine.)
-- **Model name:** change `model: str = "local"` in `QwenClient` in `hotkeys/daemon.py`.
-- **Service name:** `install/rob-hotkeys.service` waits for `extensa-subagent.service`, the model server's service on the build machine. Put your own server's service name there, or remove it.
+**To choose for yourself**, create `~/.config/rob-hotkeys/model.env` with any of these lines, then run `systemctl --user restart rob-hotkeys`:
 
-Only that one server was tested. Other servers that speak the same API should work, but some may reject `reasoning_effort: "off"`. If yours does, remove that line from `hotkeys/daemon.py`.
+```
+HOTKEYS_MODEL_URL=http://127.0.0.1:11434
+HOTKEYS_MODEL=gemma4
+HOTKEYS_MODEL_KEY=only-if-your-server-needs-one
+```
+
+If you set the address, only that server is used, and its model is loaded at login and kept ready. An address on another machine works too, but then your questions and the list of shortcuts go to that machine.
+
+### Which model
+
+The model has to read the whole list of shortcuts, about 12,000 tokens, and pick the right lines. Small models are bad at that. This is 20 questions on one laptop (Ollama 0.40.26):
+
+| | Right answer first | Right answer in the top five |
+|---|---|---|
+| No model, word matching | 7 | 13 |
+| `qwen3:1.7b` | 2 | 4 |
+| `qwen3:4b` | 0 | 0 |
+| `qwen3:8b` | 11 | 12 |
+| `gemma4` (6.6 GB) | 16 | 17 |
+| Qwen4-35B-A3B (EXL3, 3.17 bits), own engine | 19 | 20 |
+
+So the tool only picks an Ollama model of 5 GB or more by itself: one that is already loaded, or else the smallest. You can still name a smaller one. LM Studio does not report sizes, so there it takes the loaded model, whatever its size.
+
+Running the model on the graphics chip matters a lot. There, `gemma4` read the list in 14 seconds and then answered in about 0.4. On the processor alone, even `qwen3:1.7b` needed about two minutes for the first answer. On this laptop's built-in Intel graphics, Ollama used the processor until I set `OLLAMA_IGPU_ENABLE=1` for it.
+
+The Ollama path was tested with the real thing. The Omarchy local model and LM Studio paths follow their documentation and are only covered by unit tests so far.
 
 ## Install
 
@@ -130,6 +153,12 @@ The prompts used, word for word, are in [`prompts/`](prompts/README.md). The spe
 
 These changes were made after the episode was recorded, for this public copy:
 
+- **It finds your model server by itself.** In the video it only talked to the build machine's own server on port 18101. That still works, and is the last place it looks. Ollama is asked through its own API, because its default context is too short for the list of shortcuts.
+- **Holding Super no longer wakes the model.** Only opening the search does, unless you set `HOTKEYS_MODEL_URL`.
+- **Slow models give whole answers.** The daemon used to stop reading when a model paused for more than 0.05 seconds between words.
+- **The search says "AI match" instead of "Qwen"**, since it may be another model.
+- **The service no longer waits for `extensa-subagent.service`**, which only exists on the build machine.
+
 - **The daemon no longer answers web pages.** In the video it sent `Access-Control-Allow-Origin: *`, so any website open in your browser could have read its answers. That header is gone. The daemon now refuses any request that carries a web `Origin` header, or whose `Host` is not `127.0.0.1:<port>` or `localhost:<port>` (this also blocks DNS-rebinding tricks). The shell plugin, `curl` and the tests send neither, so they work as before. `SPEC-phase2.md` still describes the old header, as it was written.
 - **`/reload` is guarded.** It gets the same checks, runs one at a time (a second request while one runs gets `409`), and on failure returns a plain `reload failed` instead of the collector's error text. The full error goes to the service log (`journalctl --user -u rob-hotkeys`).
 - **The installer's `--extensa` option is gone.** It set up the build machine's own model server.
@@ -153,8 +182,8 @@ The two daemon changes are covered by unit tests. They have not yet been tried a
 
 | Symptom | Check |
 |---|---|
-| Search says the model is busy | Another job is using the model. Word matches stay; the box asks again with a 20 s wait. |
-| Search says the model is offline | Your model server is not answering at the address above. Word matching still works. |
+| Search says the model is busy | Another job is using the model. Word matches stay; the box asks again with a 20 s wait. The first question after a start is the slowest. |
+| Search says the model is offline | No model server was found, or it refused the question. `journalctl --user -u rob-hotkeys` says which one it tried and why it failed. Word matching still works. |
 | Nothing happens on double-tap | Tap quicker. Check the binds are there: `grep "rob.hotkeys" ~/.config/hypr/bindings.lua`. Check the error log below. |
 | "Runtime error in lua" | Hyprland hides the message. The real error is in `~/.local/state/rob-hotkeys/lua-errors.log`. |
 | Shortcuts missing or stale | `cd ~/.local/share/rob-hotkeys && python3 -m hotkeys.collect`, then `curl -X POST 127.0.0.1:18111/reload`. |

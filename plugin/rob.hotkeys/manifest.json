@@ -4,7 +4,7 @@
   "name": "Hotkeys",
   "version": "0.1.0",
   "author": "rob",
-  "description": "Ask for a hotkey in plain words (Qwen4, local); hold Super for a context-aware cheat sheet",
+  "description": "Ask for a hotkey in plain words (local AI); hold Super for a context-aware cheat sheet",
   "kinds": ["bar-widget"],
   "entryPoints": { "barWidget": "BarWidget.qml" },
   "barWidget": { "displayName": "Hotkeys", "description": "Hotkey search and Super-hold cheat sheet", "category": "Tools", "allowMultiple": false, "defaultSection": "right" }

@@ -1,11 +1,12 @@
 """Hotkey search daemon (SPEC-phase2.md).
 
 A small local HTTP daemon for the Omarchy shell plugin. Word matches come
-back instantly with no model; Qwen4 on the local Extensa server ranks the
-keys using a fixed prompt prefix Extensa keeps cached.
+back instantly with no model; a local model ranks the keys using a fixed
+prompt prefix its server can keep cached. ``hotkeys/models.py`` finds the
+server, unless HOTKEYS_MODEL_URL or --model-url names one.
 
 Run as ``python3 -m hotkeys.daemon [--port 18111] [--keymap PATH]
-[--extensa URL]``. Python standard library only.
+[--model-url URL] [--model NAME]``. Python standard library only.
 """
 
 from __future__ import annotations
@@ -25,6 +26,7 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+from hotkeys.models import AutoClient, find_server
 from hotkeys.usage import UsageStore, usage_bonus
 
 __all__ = [
@@ -53,6 +55,10 @@ SYSTEM_PROMPT_HEAD = (
     "real shortcut; when no shortcut does it, give the matching [Omarchy "
     "menu] lines.\n\n"
 )
+
+# Repeated after the question: the list is long, and models lose the instruction.
+QUESTION_TAIL = ("\n\nReply with ONLY the numbers of the best matching lines "
+                 "from the list, best first, at most 5.")
 
 
 # --- Keymap rendering ---------------------------------------------------------
@@ -229,7 +235,11 @@ def parse_ids(text: str, valid: set, limit: int = 5) -> list:
     return ids
 
 
-# --- Extensa client ---------------------------------------------------------------
+# --- Model client -----------------------------------------------------------------
+
+
+class _Rejected(Exception):
+    """The server understood the request and refused it (HTTP 400 or 422)."""
 
 
 class QwenClient:
@@ -239,101 +249,145 @@ class QwenClient:
     request so ``ask`` raises ``InterruptedError``.
     """
 
+    # Ways to ask for no thinking, tried in turn when a server rejects one.
+    EFFORTS = ("off", "none", None)
+
     def __init__(self, base_url: str = "http://127.0.0.1:18101",
-                 model: str = "local"):
+                 model: str = "local", api: str = "openai",
+                 key: str | None = None, context: int = 0):
         parsed = urllib.parse.urlparse(base_url)
         self._host = parsed.hostname or "127.0.0.1"
         self._port = parsed.port or (443 if parsed.scheme == "https" else 80)
+        self._https = parsed.scheme == "https"
         self._model = model
+        self._api = api
+        self._key = key
+        self._context = context
+        self._effort = 0
         self._lock = threading.Lock()
-        self._conn = None
+        self._sock = None
         self._generation = 0
 
     def cancel(self) -> None:
         """Close the in-flight connection, if any."""
         with self._lock:
             self._generation += 1
-            conn = self._conn
-        if conn is not None:
-            sock = getattr(conn, "sock", None)
-            if sock is not None:
-                try:
-                    sock.shutdown(socket.SHUT_RDWR)
-                except OSError:
-                    pass
+            sock = self._sock
+        if sock is not None:
+            try:
+                sock.shutdown(socket.SHUT_RDWR)  # wakes the thread reading it
+            except OSError:
+                pass
 
-    def ask(self, system: str, question: str, deadline_s: float) -> str:
-        body = json.dumps({
-            "model": self._model,
-            "stream": True,
-            "max_tokens": 24,
-            "temperature": 0,
-            "reasoning_effort": "off",
-            "messages": [
-                {"role": "system", "content": system},
-                {"role": "user", "content": question},
-            ],
-        }).encode("utf-8")
+    def _request(self, system: str, question: str) -> tuple:
+        """(path, body) for one question."""
+        messages = [{"role": "system", "content": system},
+                    {"role": "user", "content": question}]
+        if self._api == "ollama":
+            # Ollama's default context can be 4096 tokens, which cuts the keymap
+            # off, and only its own API can raise it. A model that is already
+            # loaded with enough keeps its size, so it is not loaded again.
+            need = (len(system) // 3 // 4096 + 2) * 4096
+            return "/api/chat", {
+                "model": self._model, "stream": True, "think": False,
+                "options": {"num_ctx": max(need, self._context),
+                            "num_predict": 24, "temperature": 0},
+                "messages": messages}
+        body = {"model": self._model, "stream": True, "max_tokens": 24,
+                "temperature": 0, "messages": messages}
+        effort = self.EFFORTS[self._effort]
+        if effort:
+            body["reasoning_effort"] = effort
+        return "/v1/chat/completions", body
 
+    def ask(self, system: str, question: str, deadline_s: float,
+            cancellable: bool = True) -> str:
+        """The model's answer. ``cancellable=False`` is for warming up: a new
+        question does not drop it."""
         deadline = time.monotonic() + deadline_s
-        conn = http.client.HTTPConnection(self._host, self._port,
-                                          timeout=max(0.05, deadline_s))
+        while True:
+            try:
+                return self._ask_once(system, question,
+                                      deadline - time.monotonic(), cancellable)
+            except _Rejected as error:
+                if self._api != "openai" or self._effort + 1 >= len(self.EFFORTS):
+                    raise ConnectionError(str(error)) from None
+                self._effort += 1
+
+    def _ask_once(self, system: str, question: str, deadline_s: float,
+                  cancellable: bool) -> str:
+        path, request = self._request(system, question)
+        body = json.dumps(request).encode("utf-8")
+        headers = {"Content-Type": "application/json",
+                   "Accept": "text/event-stream"}
+        if self._key:
+            headers["Authorization"] = f"Bearer {self._key}"
+        deadline = time.monotonic() + deadline_s
+        kind = http.client.HTTPSConnection if self._https else http.client.HTTPConnection
+        conn = kind(self._host, self._port, timeout=max(0.05, deadline_s))
         with self._lock:
-            self._conn = conn
             generation = self._generation
 
         def check():
-            if self._generation != generation:
+            if cancellable and self._generation != generation:
                 raise InterruptedError("request cancelled")
             if time.monotonic() >= deadline:
-                raise TimeoutError("Extensa did not answer in time")
+                raise TimeoutError("the model did not answer in time")
 
         parts = []
+        sock = None
         try:
             check()
             try:
                 conn.request(
-                    "POST", "/v1/chat/completions", body=body,
-                    headers={"Content-Type": "application/json",
-                             "Accept": "text/event-stream"})
+                    "POST", path, body=body, headers=headers)
+                sock = conn.sock  # conn drops it when the server will close
+                if cancellable:
+                    with self._lock:
+                        self._sock = sock
+                    check()
                 resp = conn.getresponse()
             except (InterruptedError, TimeoutError):
                 raise
             except Exception as error:
                 check()  # cancelled or deadline first, if either
-                raise ConnectionError(f"Extensa unreachable: {error}") from error
+                raise ConnectionError(f"server unreachable: {error}") from error
             if resp.status >= 400:
-                raise ConnectionError(f"Extensa answered HTTP {resp.status}")
+                detail = resp.read(300).decode("utf-8", "replace").strip()
+                kind = _Rejected if resp.status in (400, 422) else ConnectionError
+                raise kind(f"server answered HTTP {resp.status}: {detail}")
             check()
-            sock = getattr(conn, "sock", None)
             while True:
                 check()
-                remaining = deadline - time.monotonic()
-                if sock is not None:
-                    try:
-                        sock.settimeout(max(0.01, min(0.05, remaining)))
-                    except OSError:
-                        break
                 try:
-                    line = resp.fp.readline()
-                except (socket.timeout, TimeoutError):
-                    continue
+                    # Wait up to the deadline: after one timeout a socket file
+                    # can not be read again. cancel() ends the wait early.
+                    sock.settimeout(max(0.01, deadline - time.monotonic()))
+                    line = resp.readline()
                 except Exception:
                     check()  # cancelled or deadline first, if either
                     break  # stream ended by the server
                 if not line:
                     break  # end of stream
                 text = line.decode("utf-8", "replace").strip()
-                if not text.startswith("data:"):
+                if self._api == "ollama":
+                    payload = text  # one JSON object per line
+                elif text.startswith("data:"):
+                    payload = text[len("data:"):].strip()
+                else:
                     continue
-                payload = text[len("data:"):].strip()
                 if payload == "[DONE]":
                     break
                 try:
                     chunk = json.loads(payload)
                 except json.JSONDecodeError:
                     continue
-                delta = (chunk.get("choices") or [{}])[0].get("delta") or {}
+                if not isinstance(chunk, dict):
+                    continue
+                if self._api == "ollama":
+                    delta = chunk.get("message") or {}
+                else:
+                    delta = (chunk.get("choices") or [{}])[0].get("delta") or {}
                 content = delta.get("content")
                 if content:
                     parts.append(content)
@@ -341,8 +395,8 @@ class QwenClient:
             return "".join(parts)
         finally:
             with self._lock:
-                if self._conn is conn:
-                    self._conn = None
+                if sock is not None and self._sock is sock:
+                    self._sock = None
             try:
                 conn.close()
             except Exception:
@@ -385,6 +439,12 @@ class Searcher:
     def apps_names(self) -> dict:
         return self._apps_names
 
+    def model_info(self) -> dict | None:
+        """The server found, for /health; None when there is none yet."""
+        server = getattr(self._client, "server", None)
+        return ({"server": server.name, "url": server.url, "model": server.model}
+                if server else None)
+
     @property
     def entry_count(self) -> int:
         return len(self._entries)
@@ -425,7 +485,7 @@ class Searcher:
                     "note": note, "words": words, "ms": ms()}
 
         try:
-            text = self._client.ask(system, question, wait_s)
+            text = self._client.ask(system, question + QUESTION_TAIL, wait_s)
         except InterruptedError:
             return {"query": query, "stale": True, "ms": ms()}
         except TimeoutError:
@@ -446,11 +506,11 @@ class Searcher:
         return words_fallback("no model match")
 
     def warm(self) -> bool:
-        """Push the system prompt into Extensa's cache. True on success."""
+        """Push the system prompt into the server's cache. True on success."""
         with self._lock:
             system = self._system
         try:
-            self._client.ask(system, "warm up", 120)
+            self._client.ask(system, "warm up", 120, cancellable=False)
         except Exception:
             return False
         self.warmed = True
@@ -458,14 +518,14 @@ class Searcher:
         return True
 
     def warm_until_ready(self, every_s: float = 10.0) -> None:
-        """Keep trying warm() until Extensa answers (it may still be loading at login)."""
+        """Keep trying warm() until the server answers (it may still be loading at login)."""
         while not self.warm():
             time.sleep(every_s)
 
     def wake(self, idle_s: float = 480.0) -> None:
-        """Called when the panel or overlay opens. Extensa sleeps after 10 idle minutes and takes ~5 s
+        """Called when the panel or overlay opens. A server may sleep after some idle minutes and take ~5 s
         to wake, so if it has been quiet for a while, wake it now, before the first question arrives."""
-        if time.monotonic() - getattr(self, "last_ok", 0.0) < idle_s or getattr(self, "_waking", False):
+        if time.monotonic() - getattr(self, "last_ok", float("-inf")) < idle_s or getattr(self, "_waking", False):
             return
         self._waking = True
         def run():
@@ -476,8 +536,9 @@ class Searcher:
     def reload(self, keymap: dict) -> None:
         with self._lock:
             self._install(keymap)
-        threading.Thread(target=self.warm, daemon=True,
-                         name="hotkeys-warm").start()
+        if self.warmed:  # never load a model just because a shortcut changed
+            threading.Thread(target=self.warm, daemon=True,
+                             name="hotkeys-warm").start()
 
 
 # --- Workspace context ----------------------------------------------------------
@@ -594,10 +655,14 @@ def current_context(keymap: dict) -> dict:
 class DaemonState:
     """What the HTTP handlers touch: the searcher and the keymap path."""
 
-    def __init__(self, searcher: Searcher, keymap_path, store=None):
+    def __init__(self, searcher: Searcher, keymap_path, store=None,
+                 eager: bool = True):
         self.searcher = searcher
         self.keymap_path = Path(keymap_path)
         self.store = store
+        # True: keep the model warm, also when the cheat sheet opens. False: wait
+        # until the search opens, so holding Super never loads a large model.
+        self.eager = eager
         # One reload at a time; a second request while one runs gets 409.
         self.reload_lock = threading.Lock()
 
@@ -683,7 +748,8 @@ class _Handler(BaseHTTPRequestHandler):
             if path == "/health":
                 self._send({"ok": True,
                             "entries": state.searcher.entry_count,
-                            "warm": state.searcher.warmed})
+                            "warm": state.searcher.warmed,
+                            "model": state.searcher.model_info()})
             elif path == "/words":
                 usage = None
                 if state.store is not None:
@@ -697,7 +763,8 @@ class _Handler(BaseHTTPRequestHandler):
                 self._send(state.searcher.search(query, apps,
                                                  deadline_s=deadline))
             elif path == "/context":
-                state.searcher.wake()
+                if state.eager or "wake=1" in self.path:
+                    state.searcher.wake()
                 self._send(current_context(state.searcher.keymap))
             elif path == "/keymap":
                 self._send(state.searcher.keymap)
@@ -775,8 +842,11 @@ def main(argv=None) -> int:
     parser.add_argument("--port", type=int, default=18111)
     parser.add_argument("--keymap", default=str(_default_keymap_path()),
                         help="keymap path (default: %(default)s)")
-    parser.add_argument("--extensa", default="http://127.0.0.1:18101",
-                        help="Extensa base URL (default: %(default)s)")
+    parser.add_argument("--model-url", "--extensa", dest="model_url",
+                        default=os.environ.get("HOTKEYS_MODEL_URL") or None,
+                        help="model server address (default: look for one)")
+    parser.add_argument("--model", default=os.environ.get("HOTKEYS_MODEL") or None,
+                        help="model name (default: pick one)")
     parser.add_argument("--usage-log", default=str(_default_usage_log_path()),
                         help="usage log path (default: %(default)s)")
     args = parser.parse_args(argv)
@@ -788,9 +858,13 @@ def main(argv=None) -> int:
     keymap = json.loads(keymap_path.read_text(encoding="utf-8"))
 
     store = UsageStore(args.usage_log, keymap)
-    client = QwenClient(args.extensa)
+    key = os.environ.get("HOTKEYS_MODEL_KEY") or None
+    client = AutoClient(
+        lambda s: QwenClient(s.url, s.model, s.api, s.key, s.context),
+        find=lambda: find_server(args.model_url, args.model, key))
     searcher = Searcher(keymap, client, usage_store=store)
-    state = DaemonState(searcher, keymap_path, store=store)
+    state = DaemonState(searcher, keymap_path, store=store,
+                        eager=args.model_url is not None)
     server = make_server(state, port=args.port)
 
     def handle_signal(signum, frame):
@@ -799,8 +873,9 @@ def main(argv=None) -> int:
     signal.signal(signal.SIGTERM, handle_signal)
     signal.signal(signal.SIGINT, handle_signal)
 
-    threading.Thread(target=searcher.warm_until_ready, daemon=True,
-                     name="hotkeys-warm").start()
+    if state.eager:  # a server the user named is kept ready; one we find is not
+        threading.Thread(target=searcher.warm_until_ready, daemon=True,
+                         name="hotkeys-warm").start()
     try:
         server.serve_forever()
     finally:
