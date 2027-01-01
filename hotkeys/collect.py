@@ -192,6 +192,40 @@ KEYCODES = {**{10 + i: str((i + 1) % 10) for i in range(10)},
             61: "SLASH", 201: "F23"}
 
 
+# The keys whose name depends on the keyboard layout: digits, letters, punctuation.
+LAYOUT_KEYCODES = frozenset((*range(10, 22), *range(24, 36), *range(38, 50),
+                             *range(51, 62), 94))
+
+
+def xkb_keymap(run=subprocess.run) -> str:
+    """The compiled keymap of Hyprland's first keyboard layout; "" if unknown."""
+    command = ["xkbcli", "compile-keymap"]
+    try:
+        for flag in ("layout", "variant", "model"):
+            out = run(["hyprctl", "getoption", f"input:kb_{flag}", "-j"],
+                      capture_output=True, text=True, timeout=5).stdout
+            value = str(json.loads(out).get("str") or "").split(",")[0].strip()
+            if value and value != "[[EMPTY]]":
+                command += [f"--{flag}", value]
+        return run(command, capture_output=True, text=True, timeout=5).stdout
+    except (OSError, ValueError, AttributeError, subprocess.SubprocessError):
+        return ""
+
+
+def layout_text(keymap: str) -> str:
+    """"evdev code<TAB>KEY" lines for the usage counter, which only sees key codes."""
+    codes = {name: int(code) for name, code in
+             re.findall(r"^\s*<(\w+)>\s*=\s*(\d+);", keymap, re.M)}
+    lines = {}
+    for name, body in re.findall(r"key\s+<(\w+)>\s*\{([^}]*)\}", keymap):
+        # "[ z, Z ]", or 'type= "...", symbols[1]= [ z, Z ]'
+        symbol = re.search(r"\[\s*(\w+)", re.sub(r"(symbols|actions)\[\w+\]", "", body))
+        code = codes.get(name)
+        if symbol and code in LAYOUT_KEYCODES:
+            lines[code - 8] = symbol.group(1).upper()
+    return "".join(f"{code}\t{key}\n" for code, key in sorted(lines.items()))
+
+
 def parse_hyprctl(binds: list) -> list:
     """Parse the output of ``hyprctl binds -j``."""
     binds = binds or []
@@ -785,6 +819,10 @@ def main(argv=None) -> int:
     out_path.write_text(json.dumps(keymap, indent=1) + "\n", encoding="utf-8")
     (out_path.parent / "combos.txt").write_text(combos_text(keymap),
                                                 encoding="utf-8")
+
+    if not args.fixtures:
+        (out_path.parent / "keys.txt").write_text(layout_text(xkb_keymap()),
+                                                  encoding="utf-8")
 
     counts = {app_id: sum(1 for e in keymap["entries"] if e["app"] == app_id)
               for app_id in keymap["apps"]}

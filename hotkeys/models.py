@@ -18,7 +18,7 @@ import urllib.parse
 from dataclasses import dataclass
 from pathlib import Path
 
-__all__ = ["Server", "find_server", "AutoClient"]
+__all__ = ["Server", "find_server", "list_models", "AutoClient"]
 
 OLLAMA_URL = "http://127.0.0.1:11434"
 LM_STUDIO_URL = "http://127.0.0.1:1234"
@@ -69,11 +69,9 @@ def _is_embedding(name: str) -> bool:
     return "embed" in low or "rerank" in low or "bge-" in low
 
 
-def _ollama(url: str, model: str | None, cloud_ok: bool = False) -> Server | None:
-    """``model``, else one that is big enough: already in memory, or the smallest."""
+def _ollama_sizes(url: str, cloud_ok: bool = False) -> dict:
+    """Name -> bytes of the chat models an Ollama server has."""
     tags = _get_json(f"{url}/api/tags")
-    if not isinstance(tags, dict) or "models" not in tags:
-        return None
     local = {}
     for row in _rows(tags, "models"):
         name = str(row.get("name") or "")
@@ -82,6 +80,14 @@ def _ollama(url: str, model: str | None, cloud_ok: bool = False) -> Server | Non
         chat = "completion" in caps if caps else not _is_embedding(name)
         if name and chat and (cloud_ok or not cloud):
             local[name] = int(row.get("size") or 0)
+    return local
+
+
+def _ollama(url: str, model: str | None, cloud_ok: bool = False) -> Server | None:
+    """``model``, else one that is big enough: already in memory, or the smallest."""
+    local = _ollama_sizes(url, cloud_ok)
+    if not local:
+        return None
     loaded = {str(r.get("name")): int(r.get("context_length") or 0)
               for r in _rows(_get_json(f"{url}/api/ps"), "models")}
     if model:
@@ -96,9 +102,13 @@ def _ollama(url: str, model: str | None, cloud_ok: bool = False) -> Server | Non
     return Server("Ollama", url, name, api="ollama", context=loaded.get(name, 0))
 
 
-def _lm_studio(url: str, model: str | None) -> Server | None:
-    rows = [r for r in _rows(_get_json(f"{url}/api/v0/models"), "data")
+def _lm_studio_rows(url: str) -> list:
+    return [r for r in _rows(_get_json(f"{url}/api/v0/models"), "data")
             if r.get("type") in ("llm", "vlm") and r.get("id")]
+
+
+def _lm_studio(url: str, model: str | None) -> Server | None:
+    rows = _lm_studio_rows(url)
     if model:
         rows = [r for r in rows if r["id"] == model]
     rows.sort(key=lambda r: r.get("state") != "loaded")
@@ -115,27 +125,46 @@ def _openai(url: str, model: str | None, key: str | None = None) -> Server | Non
     return Server("model server", url, names[0], key=key) if names else None
 
 
-def _omarchy(model: str | None, run=subprocess.run) -> Server | None:
-    """A text model started with ``omarchy models``, if one is running."""
+def _omarchy_running(run=subprocess.run) -> list:
+    """The text models started with ``omarchy models``, last used first."""
     try:
         done = run(["omarchy", "models", "status", "--json"],
                    capture_output=True, text=True, timeout=10)
         status = json.loads(done.stdout)
         key = OMARCHY_KEY.read_text(encoding="utf-8").strip()
     except (OSError, ValueError, subprocess.SubprocessError):
-        return None
+        return []
     models = status.get("models") if isinstance(status, dict) else None
     if not isinstance(models, dict):
-        return None
+        return []
     running = []
     for recipe, row in models.items():
         url = str(row.get("endpoint") or "").removesuffix("/v1")
         if (row.get("unit") == "active" and row.get("kind", "text") == "text"
-                and urllib.parse.urlsplit(url).hostname in ("127.0.0.1", "localhost")
-                and model in (None, recipe)):
+                and urllib.parse.urlsplit(url).hostname in ("127.0.0.1", "localhost")):
             running.append(Server("Omarchy local model", url, recipe, key=key))
     running.sort(key=lambda s: s.model != status.get("last"))
-    return running[0] if running else None
+    return running
+
+
+def _omarchy(model: str | None, run=subprocess.run) -> Server | None:
+    return next((s for s in _omarchy_running(run) if model in (None, s.model)), None)
+
+
+def list_models() -> list:
+    """Every model on this machine the person could pick, for the settings panel."""
+    found = [{"server": s.name, "url": s.url, "model": s.model}
+             for s in _omarchy_running()]
+    found += [{"server": "Ollama", "url": OLLAMA_URL, "model": name,
+               "small": size < MIN_MODEL_BYTES}
+              for name, size in sorted(_ollama_sizes(OLLAMA_URL).items())]
+    found += [{"server": "LM Studio", "url": LM_STUDIO_URL, "model": str(r["id"])}
+              for r in _lm_studio_rows(LM_STUDIO_URL)]
+    for url in OPENAI_URLS:
+        found += [{"server": "model server", "url": url, "model": str(r["id"])}
+                  for r in _rows(_get_json(f"{url}/v1/models"), "data")
+                  if r.get("id") and not _is_embedding(str(r["id"]))]
+    return found
 
 
 def find_server(url: str | None = None, model: str | None = None,
@@ -144,7 +173,10 @@ def find_server(url: str | None = None, model: str | None = None,
     if url:
         url = url.rstrip("/").removesuffix("/v1")
         return (_ollama(url, model, cloud_ok=bool(model))
-                or _openai(url, model, key))
+                or _openai(url, model, key)
+                # An Omarchy model picked by address: it needs Omarchy's own key.
+                or next((s for s in ([] if key else _omarchy_running())
+                         if s.url == url and model in (None, s.model)), None))
     return (_omarchy(model) or _ollama(OLLAMA_URL, model)
             or _lm_studio(LM_STUDIO_URL, model)
             or next((s for s in (_openai(u, model) for u in OPENAI_URLS) if s), None))
@@ -160,7 +192,10 @@ class AutoClient:
 
     RETRY_S = 15.0
 
-    def __init__(self, make_client, find=find_server):
+    def __init__(self, make_client, find=find_server, choice=lambda: None):
+        """``choice()`` is what the person picked; when it changes, look again."""
+        self._choice = choice
+        self._chosen = choice()
         self._make_client = make_client
         self._find = find
         self._lock = threading.Lock()
@@ -171,12 +206,16 @@ class AutoClient:
         self.server = None
 
     def _look(self) -> None:
-        server = None
-        try:
-            server = self._find()
-        except Exception as error:
-            print(f"model: search failed: {error}", flush=True)
+        while True:
+            chosen, server = self._choice(), None
+            try:
+                server = self._find()
+            except Exception as error:
+                print(f"model: search failed: {error}", flush=True)
+            if chosen == self._choice():
+                break  # else the choice changed while looking
         with self._lock:
+            self._chosen = chosen
             if server != self.server or self._looked_at == float("-inf"):
                 print(f"model: using {server.name}, {server.model} at {server.url}"
                       if server else "model: no server found, word matching only",
@@ -188,7 +227,11 @@ class AutoClient:
             self._done.set()
 
     def _current(self, wait_s: float):
+        chosen = self._choice()
         with self._lock:
+            if chosen != self._chosen:
+                self._chosen, self._client, self.server = chosen, None, None
+                self._looked_at = float("-inf")
             if self._client is not None:
                 return self._client
             stale = time.monotonic() - self._looked_at >= self.RETRY_S

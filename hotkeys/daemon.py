@@ -26,7 +26,7 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from hotkeys.models import AutoClient, find_server
+from hotkeys.models import AutoClient, find_server, list_models
 from hotkeys.usage import UsageStore, usage_bonus
 
 __all__ = [
@@ -646,7 +646,25 @@ def current_context(keymap: dict) -> dict:
             for app_id in app_ids]
     entries = [entry for entry in keymap.get("entries", [])
                if entry.get("app") in app_ids]
-    return {"workspace": workspace, "apps": apps, "entries": entries}
+    # 2 is real full screen (Super+F); 1 is only maximized.
+    fullscreen = any(window.get("fullscreen") == 2 for window in windows)
+    game = any(str(window.get("class") or "").startswith("steam_app_")
+               for window in windows)
+    return {"workspace": workspace, "apps": apps, "entries": entries,
+            "fullscreen": fullscreen, "game": game}
+
+
+def chosen_model(path) -> tuple | None:
+    """The model picked in the settings panel: ("off",), (url, name), or None for automatic."""
+    try:
+        model = json.loads(Path(path).read_text(encoding="utf-8")).get("model")
+    except (OSError, ValueError, AttributeError):
+        return None
+    if model == "off":
+        return ("off",)
+    if isinstance(model, dict) and model.get("url") and model.get("name"):
+        return (str(model["url"]), str(model["name"]))
+    return None
 
 
 # --- HTTP server --------------------------------------------------------------------
@@ -656,8 +674,11 @@ class DaemonState:
     """What the HTTP handlers touch: the searcher and the keymap path."""
 
     def __init__(self, searcher: Searcher, keymap_path, store=None,
-                 eager: bool = True):
+                 eager: bool = True, model_locked: bool = False,
+                 choice=lambda: None):
         self.searcher = searcher
+        self.model_locked = model_locked  # set in model.env, not in the panel
+        self.choice = choice
         self.keymap_path = Path(keymap_path)
         self.store = store
         # True: keep the model warm, also when the cheat sheet opens. False: wait
@@ -768,6 +789,12 @@ class _Handler(BaseHTTPRequestHandler):
                 self._send(current_context(state.searcher.keymap))
             elif path == "/keymap":
                 self._send(state.searcher.keymap)
+            elif path == "/models":  # asks every server, so only on request
+                self._send({"models": list_models()})
+            elif path == "/model":
+                self._send({"using": state.searcher.model_info(),
+                            "off": state.choice() == ("off",),
+                            "locked": state.model_locked})
             elif path == "/usage":
                 store = state.store
                 if store is not None:
@@ -790,10 +817,15 @@ class _Handler(BaseHTTPRequestHandler):
             self._send({"error": "forbidden"}, 403)
             return
         path, _query, _apps, _deadline = self._params()
+        state = self.server.daemon_state
+        if path == "/usage/reset":
+            if state.store is not None:
+                state.store.clear()
+            self._send({"ok": True})
+            return
         if path != "/reload":
             self._send({"error": "not found"}, 404)
             return
-        state = self.server.daemon_state
         if not state.reload_lock.acquire(blocking=False):
             self._send({"error": "reload already running"}, 409)
             return
@@ -818,6 +850,10 @@ def _default_keymap_path() -> Path:
 
 def _default_usage_log_path() -> Path:
     return Path.home() / ".local" / "state" / "rob-hotkeys" / "usage.log"
+
+
+def _default_settings_path() -> Path:
+    return Path.home() / ".config" / "rob-hotkeys" / "settings.json"
 
 
 def _run_collector(out_path: Path) -> None:
@@ -849,6 +885,8 @@ def main(argv=None) -> int:
                         help="model name (default: pick one)")
     parser.add_argument("--usage-log", default=str(_default_usage_log_path()),
                         help="usage log path (default: %(default)s)")
+    parser.add_argument("--settings", default=str(_default_settings_path()),
+                        help="settings written by the panel (default: %(default)s)")
     args = parser.parse_args(argv)
 
     keymap_path = Path(args.keymap)
@@ -859,12 +897,25 @@ def main(argv=None) -> int:
 
     store = UsageStore(args.usage_log, keymap)
     key = os.environ.get("HOTKEYS_MODEL_KEY") or None
+    locked = bool(args.model_url or args.model)
+
+    def choice():
+        return None if locked else chosen_model(args.settings)
+
+    def find():
+        picked = choice()
+        if picked == ("off",):
+            return None
+        return (find_server(*picked) if picked
+                else find_server(args.model_url, args.model, key))
+
     client = AutoClient(
         lambda s: QwenClient(s.url, s.model, s.api, s.key, s.context),
-        find=lambda: find_server(args.model_url, args.model, key))
+        find=find, choice=choice)
     searcher = Searcher(keymap, client, usage_store=store)
     state = DaemonState(searcher, keymap_path, store=store,
-                        eager=args.model_url is not None)
+                        eager=args.model_url is not None,
+                        model_locked=locked, choice=choice)
     server = make_server(state, port=args.port)
 
     def handle_signal(signum, frame):

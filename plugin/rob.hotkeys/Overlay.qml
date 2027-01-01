@@ -15,8 +15,15 @@ Item {
   id: root
   property real fontScale: 1.6
   property int holdDelayMs: 1000
+  property bool enabled: true
+  property bool overFullscreen: false
   property bool held: false
-  property bool shown: false
+  property bool ready: false       // held for holdDelayMs
+  property bool cancelled: false   // a shortcut was pressed: stay hidden until Super is let go
+  property double cancelledAt: 0
+  // Games never get the sheet; other full-screen windows only if the person wants it.
+  readonly property bool blocked: !ctx || ctx.game === true || (ctx.fullscreen === true && !overFullscreen)
+  readonly property bool shown: enabled && held && ready && !cancelled && !blocked
   property bool shiftFilter: false
   property var ctx: null           // /context: {workspace, apps:[{app,name}], entries:[...]}
   property var items: []
@@ -33,16 +40,22 @@ Item {
   readonly property color red: "#ff5555"
 
   function holdStart() {
+    if (!root.enabled) return
+    // Each call is its own process, so on a very quick shortcut the cancel can arrive first.
+    root.cancelled = Date.now() - root.cancelledAt < 80
     root.held = true
+    root.ready = false
+    root.ctx = null                // what was open last time may not be now
     Api.get("/context", function(c) { if (c) { root.ctx = c; root.rebuild() } }, 1500)
     Api.get("/usage", function(u) { if (u) { root.usage = u.counts; root.rebuild() } }, 1500)
     delay.restart()
   }
-  function holdEnd() { root.held = false; delay.stop(); root.shown = false; root.shiftFilter = false }
+  function holdEnd() { root.held = false; delay.stop(); root.ready = false; root.shiftFilter = false }
+  function holdCancel() { root.cancelled = true; root.cancelledAt = Date.now() }
   function shiftStart() { root.shiftFilter = true; root.rebuild() }
   function shiftEnd() { root.shiftFilter = false; root.rebuild() }
 
-  Timer { id: delay; interval: root.holdDelayMs; onTriggered: if (root.held) root.shown = true }
+  Timer { id: delay; interval: root.holdDelayMs; onTriggered: root.ready = true }
 
   readonly property int maxAppRows: 10
 
@@ -57,8 +70,9 @@ Item {
     var items = []
     var omarchy = root.ctx.entries.filter(function(e) {
       return e.app === "omarchy" && e.chords.length === 1 && root.mods(e.combo) === layer
+             && e.combo !== "SUPER + SUPER_L"   // the sheet itself
     })
-    // Most used first, so the keys Rob reaches for are always in the same top-left spot.
+    // Most used first, so the keys you reach for are always in the same top-left spot.
     var used = omarchy.filter(function(e) { return root.uses(e.id) > 0 })
     used.sort(function(x, y) { return root.uses(y.id) - root.uses(x.id) || x.id - y.id })
     if (used.length) {

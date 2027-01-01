@@ -19,6 +19,12 @@ function get(path, done, timeoutMs) {
   return xhr
 }
 
+function post(path) {
+  var xhr = new XMLHttpRequest()
+  xhr.open("POST", BASE + path)
+  xhr.send()
+}
+
 function query(params) {
   var parts = []
   for (var k in params) if (params[k] !== undefined && params[k] !== "") parts.push(k + "=" + encodeURIComponent(params[k]))

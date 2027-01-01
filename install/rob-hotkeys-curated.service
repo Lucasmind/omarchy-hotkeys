@@ -3,5 +3,6 @@ Description=Check curated hotkey lists (apps/*.json) for staleness
 
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/python3 %h/Projects/omarchy-hotkeys/tools/check_curated.py --notify
+# install.sh puts the path of this clone here
+ExecStart=/usr/bin/python3 "@REPO@/tools/check_curated.py" --notify
 SuccessExitStatus=0 1
