@@ -522,7 +522,7 @@ class Searcher:
         while not self.warm():
             time.sleep(every_s)
 
-    def wake(self, idle_s: float = 480.0) -> None:
+    def wake(self, idle_s: float = 240.0) -> None:
         """Called when the panel or overlay opens. A server may sleep after some idle minutes and take ~5 s
         to wake, so if it has been quiet for a while, wake it now, before the first question arrives."""
         if time.monotonic() - getattr(self, "last_ok", float("-inf")) < idle_s or getattr(self, "_waking", False):

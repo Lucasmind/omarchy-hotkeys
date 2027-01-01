@@ -40,7 +40,7 @@ class FakeServer:
 
             def do_GET(self):
                 outer.auth.append(self.headers.get("Authorization"))
-                found = (gets or {}).get(self.path)
+                found = (gets if gets is not None else {}).get(self.path)
                 self.reply(200 if found is not None else 404, json.dumps(found))
 
             def do_POST(self):
@@ -302,6 +302,17 @@ class ChoiceTest(Base):
         with mock.patch.object(models, "_omarchy_running", lambda: [running]):
             self.assertEqual(find_server(fake.url, "m"), running)
             self.assertIsNone(find_server(fake.url, "other"))
+
+    def test_waits_for_a_server_that_is_still_starting(self):
+        ready = time.monotonic() + 2.5  # longer than the first, quick look
+
+        class Slow(dict):
+            def get(self, path, default=None):
+                time.sleep(max(0.0, ready - time.monotonic()))
+                return super().get(path, default)
+        fake = self.serve(Slow({"/v1/models": {"data": [{"id": "m"}]}}))
+        self.only(others=[NOWHERE, fake.url])
+        self.assertEqual(find_server().model, "m")
 
     def test_a_new_choice_is_used_at_once(self):
         picked = ["a"]

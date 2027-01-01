@@ -29,6 +29,9 @@ OMARCHY_KEY = Path.home() / ".config" / "omarchy" / "agent-local" / "key"
 # Smaller Ollama models did worse than plain word matching (README, "Which
 # model"), so they are used only when named.
 MIN_MODEL_BYTES = 5_000_000_000
+# A server that starts on the first connection takes the call at once but answers
+# only when its model is loaded.
+STARTING_S = 45.0
 
 
 @dataclass(frozen=True)
@@ -115,8 +118,9 @@ def _lm_studio(url: str, model: str | None) -> Server | None:
     return Server("LM Studio", url, str(rows[0]["id"])) if rows else None
 
 
-def _openai(url: str, model: str | None, key: str | None = None) -> Server | None:
-    names = [str(r["id"]) for r in _rows(_get_json(f"{url}/v1/models", key), "data")
+def _openai(url: str, model: str | None, key: str | None = None,
+            timeout: float = 2.0) -> Server | None:
+    names = [str(r["id"]) for r in _rows(_get_json(f"{url}/v1/models", key, timeout), "data")
              if r.get("id")]
     if model:
         # A server may answer to more names than it lists.
@@ -173,13 +177,16 @@ def find_server(url: str | None = None, model: str | None = None,
     if url:
         url = url.rstrip("/").removesuffix("/v1")
         return (_ollama(url, model, cloud_ok=bool(model))
-                or _openai(url, model, key)
+                or _openai(url, model, key, STARTING_S)
                 # An Omarchy model picked by address: it needs Omarchy's own key.
                 or next((s for s in ([] if key else _omarchy_running())
                          if s.url == url and model in (None, s.model)), None))
     return (_omarchy(model) or _ollama(OLLAMA_URL, model)
             or _lm_studio(LM_STUDIO_URL, model)
-            or next((s for s in (_openai(u, model) for u in OPENAI_URLS) if s), None))
+            or next((s for s in (_openai(u, model) for u in OPENAI_URLS) if s), None)
+            # Nobody answered fast. Ports with nothing on them refuse at once.
+            or next((s for s in (_openai(u, model, None, STARTING_S)
+                                 for u in OPENAI_URLS) if s), None))
 
 
 class AutoClient:
