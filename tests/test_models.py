@@ -313,6 +313,9 @@ class ChoiceTest(Base):
         fake = self.serve(Slow({"/v1/models": {"data": [{"id": "m"}]}}))
         self.only(others=[NOWHERE, fake.url])
         self.assertEqual(find_server().model, "m")
+        ready = time.monotonic() + 2.5
+        with mock.patch.object(models, "_omarchy_running", lambda: []):
+            self.assertEqual([m["model"] for m in models.list_models()], ["m"])
 
     def test_a_new_choice_is_used_at_once(self):
         picked = ["a"]

@@ -33,7 +33,9 @@ Panel {
   // Asks every model server on this machine, which can wake one that sleeps, so only when asked to.
   function findModels() {
     root.finding = true
-    Api.get("/models", function(r) { root.finding = false; root.choices = r ? r.models : [] }, 20000)
+    Api.get("/models", function(r) { root.finding = false; root.choices = r ? r.models : []
+      if (root.opened && root.choices.length) modelPick.open()   // show where they went
+    }, 60000)
   }
   function modelOptions() {
     var out = [{ value: "", label: strings.t("settings.model.auto") }, { value: "off", label: strings.t("settings.model.off") }]
@@ -49,6 +51,12 @@ Panel {
   function modelValue() {
     var m = root.prefs ? root.prefs.model : ""
     return m && typeof m === "object" ? JSON.stringify({ url: m.url, name: m.name }) : String(m)
+  }
+  function foundText() {
+    var n = root.choices ? root.choices.length : 0
+    if (!n) return strings.t("settings.model.nothing")
+    var text = (n === 1 ? strings.t("settings.model.found.one") : strings.t("settings.model.found").replace("%1", n))
+    return root.choices.some(function(m) { return m.small === true }) ? text + " " + strings.t("settings.model.about") : text
   }
   function modelText() {
     if (!root.model) return strings.t("daemon.down")
@@ -191,7 +199,7 @@ Panel {
         }
         Note {
           visible: modelPick.visible && root.choices !== null
-          text: root.choices && root.choices.length ? strings.t("settings.model.about") : strings.t("settings.model.nothing")
+          text: root.foundText()
         }
       }
     }

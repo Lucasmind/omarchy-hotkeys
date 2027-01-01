@@ -32,7 +32,7 @@ If it finds none, you get plain word matching, and it looks again later. It only
 
 The model loads when you open the search, not when you hold Super. The first question after that can take a while.
 
-**To choose for yourself**, right-click the bar icon and use "Find models". For a server on another port or one that needs a key, create `~/.config/rob-hotkeys/model.env` with any of these lines, then run `systemctl --user restart rob-hotkeys`:
+**To choose for yourself**, right-click the bar icon and use "Look for models to add to this list". For a server on another port or one that needs a key, create `~/.config/rob-hotkeys/model.env` with any of these lines, then run `systemctl --user restart rob-hotkeys`:
 
 ```
 HOTKEYS_MODEL_URL=http://127.0.0.1:11434
@@ -144,7 +144,7 @@ After installing, check it works, and tell me how to undo it.
 | Hold Super for | Normal | Quick 0.3 s, Normal 0.7 s, Relaxed 1 s. |
 | Show over full-screen windows | off | Steam games never show it. |
 | Count my shortcuts | on | See "About the usage counter". Reset deletes the counts. |
-| AI model for the search | Automatic | "Find models" lists what is on your machine. You can also turn the model off. |
+| AI model for the search | Automatic | "Look for models to add to this list" adds the ones served on your machine right now. You can also turn the model off. |
 
 They are saved in `~/.config/rob-hotkeys/settings.json`. If `model.env` names a server or a model, that wins over the panel.
 

@@ -166,7 +166,7 @@ def list_models() -> list:
               for r in _lm_studio_rows(LM_STUDIO_URL)]
     for url in OPENAI_URLS:
         found += [{"server": "model server", "url": url, "model": str(r["id"])}
-                  for r in _rows(_get_json(f"{url}/v1/models"), "data")
+                  for r in _rows(_get_json(f"{url}/v1/models", None, STARTING_S), "data")
                   if r.get("id") and not _is_embedding(str(r["id"]))]
     return found
 

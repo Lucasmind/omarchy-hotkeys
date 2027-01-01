@@ -36,8 +36,10 @@
   "settings.model.none": "None in use yet. It looks when you open the search.",
   "settings.model.isoff": "Off. The search matches words only.",
   "settings.model.locked": "Set in ~/.config/rob-hotkeys/model.env",
-  "settings.model.find": "Find models",
+  "settings.model.find": "Look for models to add to this list",
   "settings.model.finding": "Looking…",
-  "settings.model.nothing": "No model found on this machine.",
-  "settings.model.about": "Models marked small may find less than plain word matching."
+  "settings.model.nothing": "No model found. Start Ollama, LM Studio or another model server, then open this panel again.",
+  "settings.model.about": "Models marked small may find less than plain word matching.",
+  "settings.model.found.one": "Found 1 model and added it to the list above.",
+  "settings.model.found": "Found %1 models and added them to the list above."
 }
